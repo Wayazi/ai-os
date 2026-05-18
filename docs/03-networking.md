@@ -3,6 +3,10 @@
 VM networking configuration using SLIRP (user-mode), Pi-hole + Unbound in Podman,
 and Tailscale for secure access.
 
+> **Pi-hole and Unbound are already running on this system.** The sections below
+> describe the existing setup for reference. Do NOT restart or reconfigure them
+> unless troubleshooting a specific issue.
+
 ## Current Network Architecture
 
 ```

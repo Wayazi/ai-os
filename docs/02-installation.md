@@ -2,6 +2,9 @@
 
 Step-by-step guide to install QEMU/KVM on CachyOS/Arch Linux.
 
+> **If KVM/libvirt is already installed and working, skip this doc.**
+> This is for fresh setups only. Do NOT re-run these commands on a working system.
+
 ## Install Packages
 
 Install the virtualization stack:
