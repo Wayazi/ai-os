@@ -1,0 +1,16 @@
+*.qcow2
+*.raw
+*.img
+*.iso
+*.fd
+*.rom
+*.log
+*.tar.gz
+*.swp
+*.swo
+*~
+.DS_Store
+.env
+credentials*
+*.key
+*.pem
