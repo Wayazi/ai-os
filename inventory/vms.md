@@ -13,7 +13,7 @@
 | dev | 2GB | 2 | 30GB | Development environment |
 | ai | 3GB | 3 | 50GB | AI/ML workloads |
 | server | 2GB | 2 | 40GB | Web servers, databases |
-| test | 2GB | 1 | 20GB | Disposable testing |
+| test | 1GB | 1 | 20GB | Disposable testing |
 
 ## Notes
 

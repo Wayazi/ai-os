@@ -1,0 +1,45 @@
+# AI-OS Windows VM - Podman Compose Template
+# Copy to /srv/podman/windows/podman-compose.yml and customize
+# Or run: sudo ./scripts/setup-windows.sh
+
+services:
+  windows:
+    image: docker.io/dockurr/windows:latest
+    container_name: windows
+    networks:
+      - windows-net
+    ports:
+      - "127.0.0.1:8006:8006"
+      - "127.0.0.1:3389:3389/tcp"
+      - "127.0.0.1:3389:3389/udp"
+    env_file:
+      - .windows_secret
+    environment:
+      VERSION: "11"
+      RAM_SIZE: "4G"
+      CPU_CORES: "2"
+      DISK_SIZE: "26G"
+      USERNAME: "Docker"
+      LANGUAGE: "en"
+      KEYBOARD: "en-US"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./storage:/storage
+      - ./shared:/shared
+    restart: unless-stopped
+    stop_grace_period: 2m
+
+networks:
+  windows-net:
+    driver: bridge
+    internal: false
+    enable_ipv6: false
+
+# Create .windows_secret file with:
+#   PASSWORD=your_password
+#   KEY=your_product_key (optional)
+# Use: (umask 077; printf 'PASSWORD=secret\n' > .windows_secret)

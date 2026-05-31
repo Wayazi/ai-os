@@ -1,138 +1,144 @@
-# AI-OS: QEMU/KVM Virtualization Setup
+# AI-OS
 
-A reproducible, documented virtualization setup for AI workloads and development environments on CachyOS/Arch Linux.
+QEMU/KVM virtualization setup for AI workloads on CachyOS/Arch Linux. Clone it, run a script, get a VM.
 
-## System Profile
+## Quick Start
 
-| Component | Details |
-|-----------|---------|
-| CPU | Intel Core i7-8550U (4 cores / 8 threads) |
-| RAM | 12 GB DDR4 |
-| GPU | Intel UHD 620 (iGPU) + AMD Radeon R7 M260 Mobile (dGPU) |
-| Storage | 233 GB NVMe SSD |
-| OS | CachyOS Linux |
-| Bootloader | GRUB |
+```bash
+git clone https://github.com/Wayazi/ai-os.git
+cd ai-os
+
+# Check your system (read-only, no changes)
+./scripts/safe-setup.sh
+
+# Fix anything that's missing
+./scripts/safe-setup.sh --fix
+
+# Create your first VM
+./scripts/create-vm.sh --name my-vm --type dev
+```
+
+That's it. Read the [Getting Started tutorial](docs/tutorials/01-getting-started.md) for the full walkthrough.
+
+## What You Get
+
+| Feature | How |
+|---------|-----|
+| Linux VMs | QEMU/KVM with UEFI boot |
+| Windows VMs | dockur/windows in Podman (automated install) |
+| Ad blocking | Pi-hole + Unbound (Podman) |
+| Secure remote access | Tailscale (encrypted, no exposed ports) |
+| Firewall | UFW (deny incoming, allow Tailscale) |
+| AI models | Ollama in VM (CPU-only) |
+| AI agents | OpenClaw (Telegram, Discord, WhatsApp) |
+| Backups | Snapshot-based VM backup/restore |
+
+## VM Templates
+
+### Linux (libvirt)
+
+| Type | RAM | vCPUs | Disk | Best For |
+|------|-----|-------|------|----------|
+| dev | 2 GB | 2 | 30 GB | Development |
+| ai | 3 GB | 3 | 50 GB | AI/ML workloads |
+| server | 2 GB | 2 | 40 GB | Web servers, databases |
+| test | 1 GB | 1 | 20 GB | Disposable testing |
+
+```bash
+./scripts/create-vm.sh --name ai-vm --type ai
+```
+
+### Windows (Podman)
+
+| Version | RAM | Disk | Use Case |
+|---------|-----|------|----------|
+| Win 11 Pro | 4 GB | 64 GB | Modern testing |
+| Win 10 LTSC | 3 GB | 64 GB | Lightweight, stable |
+| Server 2022 | 4 GB | 64 GB | Server workloads |
+
+```bash
+./scripts/setup-windows.sh --version 11 --ram 4G
+```
 
 ## Architecture
 
 ```
 Host (CachyOS)
-├── Pi-hole DNS (Podman, 0.0.0.0:53)
-├── Unbound DNS (Podman, 127.0.0.1:53530)
-├── Tailscale (exit node, 100.100.122.92)
-└── QEMU/KVM VMs (SLIRP networking)
-    ├── dev-vm (2GB RAM, 2 vCPUs)
-    ├── ai-vm (3GB RAM, 3 vCPUs, CPU-only ML)
-    ├── server-vm (2GB RAM, 2 vCPUs)
-    └── test-vm (1GB RAM, 1 vCPU)
+├── Pi-hole (ad blocking, port 53)
+├── Unbound (DNS resolver, port 53530)
+├── Tailscale (secure access)
+├── QEMU/KVM VMs (SLIRP networking)
+│   ├── ai-vm (3GB, Ollama)
+│   ├── dev-vm (2GB, dev tools)
+│   └── server-vm (2GB, web/DB)
+└── Windows VM (Podman + QEMU)
+    └── windows (4GB, RDP on 127.0.0.1:3389)
 ```
 
-### DNS Resolution Chain
+Linux VMs use SLIRP networking because Pi-hole occupies port 53. Windows VMs run via dockur/windows in Podman. All access is via Tailscale SSH or RDP — no ports are exposed to the network.
 
-```
-VM → SLIRP DNS (10.0.2.3) → Pi-hole (:53) → Unbound (:53530) → Root Servers
-```
+## Scripts
 
-## VM Networking
+| Script | Purpose |
+|--------|---------|
+| `safe-setup.sh` | Check/fix KVM setup (main entry point) |
+| `create-vm.sh` | Create Linux VMs with `--name`, `--type`, `--memory`, `--vcpus` |
+| `setup-windows.sh` | Deploy Windows VM via dockur/windows in Podman |
+| `setup-openclaw.sh` | Deploy OpenClaw AI agent via Docker |
+| `generate-cloud-init.sh` | Generate seed ISO for automated VM provisioning |
+| `backup-vm.sh` | Backup VM disk + config |
+| `restore-vm.sh` | Restore VM from backup |
+| `setup-pihole.sh` | Deploy Pi-hole + Unbound in Podman |
+| `setup-tailscale.sh` | Install and configure Tailscale |
+| `setup-firewall.sh` | Configure UFW rules |
 
-Due to Pi-hole occupying port 53, VMs use **QEMU user-mode networking (SLIRP)**:
-- No libvirt network bridge needed (avoids dnsmasq port 53 conflict)
-- VMs get NAT internet access via 10.0.2.2
-- Tailscale installed inside each VM for secure access
-- No SSH ports exposed to internet
+## Documentation
 
-## VM Templates
+| | Section | For |
+|---|---------|-----|
+| 🎓 | [Tutorials](docs/tutorials/) — Step-by-step for beginners | New users |
+| 🔧 | [How-to Guides](docs/how-to/) — Achieve a specific goal | Everyone |
+| 🪟 | [Run Windows VM](docs/how-to/run-windows-vm.md) — Test on Windows | Developers |
+| 🛡️ | [Harden Your VM](docs/how-to/harden-vm.md) — Secure after install | Everyone |
+| 🤖 | [Set Up OpenClaw](docs/how-to/setup-openclaw.md) — Self-hosted AI agent | AI users |
+| 📋 | [Reference](docs/reference/) — Commands, configs, specs | Lookups |
+| 💡 | [Explanation](docs/explanation/) — Why things work this way | Deep understanding |
+| 🐛 | [Troubleshooting](docs/troubleshooting.md) — Fix problems | Everyone |
 
-| Type | RAM | vCPUs | Disk | Use Case |
-|------|-----|-------|------|----------|
-| dev | 2 GB | 2 | 30 GB | Development environment |
-| ai | 3 GB | 3 | 50 GB | AI/ML workloads (CPU-only) |
-| server | 2 GB | 2 | 40 GB | Web servers, databases |
-| test | 1 GB | 1 | 20 GB | Disposable testing |
+## Security
 
-## Quick Start
+- No SSH ports exposed — all access via Tailscale
+- UFW deny-incoming firewall
+- Pi-hole ad/malware blocking (localhost only)
+- Unbound DNS with DNSSEC validation
+- VMs isolated behind SLIRP networking
+- Resource limits via systemd slices
+- AppArmor sandboxing (after reboot)
+
+See [Security Model](docs/reference/security-model.md) for details.
+
+## Using AI Tools
+
+AI-OS works with Claude Code, OpenCode, Cursor, Copilot, and more. The `AGENTS.md` file at the project root gives AI agents context about the project.
 
 ```bash
-# 1. Install KVM packages
-sudo pacman -S --needed qemu-full libvirt virt-manager virt-install edk2-ovmf swtpm
+# With Claude Code:
+claude "Set up a new dev VM"
 
-# 2. Add user to groups
-sudo usermod -aG kvm,libvirt $USER
-
-# 3. Fix KVM group permission
-# Edit /etc/libvirt/qemu.conf: group = "kvm"
-
-# 4. Configure firewall backend
-echo 'firewall_backend = "iptables"' | sudo tee -a /etc/libvirt/network.conf
-
-# 5. Enable services
-sudo systemctl enable --now libvirtd
-sudo systemctl enable libvirt-guests
-
-# 6. Verify
-virt-host-validate qemu
-
-# 7. Create a VM
-./scripts/create-vm.sh --name dev-server --type dev
-
-# 8. Access via Tailscale (after installing Tailscale in VM)
-ssh user@<vm-tailscale-ip>
+# With OpenCode:
+opencode "Create an AI VM with Ollama"
 ```
 
-## Directory Structure
+See [AI Agent Setup Guide](docs/how-to/ai-agent-setup.md) for all tools.
 
-```
-ai-os/
-├── README.md                  # This file
-├── docs/
-│   ├── 01-prerequisites.md    # Hardware requirements and BIOS settings
-│   ├── 02-installation.md     # KVM/libvirt installation
-│   ├── 03-networking.md       # SLIRP, Pi-hole, Unbound, Tailscale
-│   ├── 04-vm-creation.md      # Creating and managing VMs
-│   ├── 05-vm-templates.md     # VM XML template customization
-│   ├── 06-gpu-passthrough.md  # GPU passthrough (experimental on this hardware)
-│   ├── 07-security.md         # UFW, Tailscale ACLs, VM hardening
-│   ├── 08-backup-restore.md   # VM backup and restore
-│   ├── 09-troubleshooting.md  # Common issues and fixes
-│   ├── 10-quick-reference.md  # Command cheat sheet
-│   └── 11-ai-ml-workloads.md  # AI/ML workloads (Ollama, llama.cpp, Docker)
-├── scripts/
-│   ├── setup-kvm.sh           # Install KVM packages
-│   ├── create-vm.sh           # VM creation helper
-│   └── backup-vm.sh           # VM backup script
-├── vm-templates/              # VM XML templates
-│   └── dev-vm.xml
-└── inventory/
-    └── vms.md                 # VM inventory
-```
+## Requirements
 
-## Security Model
-
-- **No SSH exposed** — All access via Tailscale
-- **Pi-hole DNS** — Network-wide ad blocking (Podman container)
-- **Unbound DNS** — DNSSEC-validating recursive resolver (Podman container)
-- **UFW firewall** — Restrictive rules, only Tailscale ports open
-- **SLIRP networking** — VMs isolated behind NAT, no bridge
-- **Tailscale SSH** — Zero-trust, key-less SSH access
-
-## Prerequisites
-
-- CachyOS/Arch Linux
-- KVM support (`lscpu | grep Virtualization`)
-- User in `kvm` and `libvirt` groups
-- Tailscale account for VM access
-- Pi-hole + Unbound running in Podman (or install via docs)
-
-## Installation
-
-Follow the step-by-step guides in `docs/`:
-
-1. [01-prerequisites.md](docs/01-prerequisites.md) — Check hardware
-2. [02-installation.md](docs/02-installation.md) — Install KVM
-3. [03-networking.md](docs/03-networking.md) — Configure networking
-4. [04-vm-creation.md](docs/04-vm-creation.md) — Create VMs
-5. [11-ai-ml-workloads.md](docs/11-ai-ml-workloads.md) — Run AI models
+- CachyOS or Arch Linux
+- CPU with virtualization support (`lscpu | grep Virtualization`)
+- At least 8 GB RAM (12 GB recommended)
+- 50 GB free disk space
+- Tailscale account (free for personal use)
 
 ## License
 
-MIT
+[MIT](LICENSE)

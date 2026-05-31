@@ -42,8 +42,9 @@
       <target type='serial' port='0'/>
     </console>
 
-    <graphics type='spice' autoport='yes'>
-      <listen type='address'/>
+    <!-- VNC restricted to localhost. Set password via: virsh edit dev-vm -->
+    <graphics type='vnc' autoport='yes'>
+      <listen type='address' address='127.0.0.1'/>
     </graphics>
 
     <video>
@@ -57,5 +58,6 @@
     <rng model='virtio'>
       <backend model='random'>/dev/urandom</backend>
     </rng>
+    <memballoon model='virtio'/>
   </devices>
 </domain>

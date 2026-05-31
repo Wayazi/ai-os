@@ -2,12 +2,32 @@
 # AI-OS VM Backup Script
 # Usage: ./backup-vm.sh <vm-name> [backup-dir]
 
-set -e
+set -euo pipefail
 
+export LIBVIRT_DEFAULT_URI='qemu:///system'
+
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+
+for arg in "$@"; do
+    if [ "$arg" = "-h" ] || [ "$arg" = "--help" ]; then
+        echo "Usage: $0 <vm-name> [backup-dir] [-k N]"
+        echo "  vm-name     Name of the VM to backup"
+        echo "  backup-dir  Directory for backups (default: ./backups)"
+        echo "  -k N        Keep only N most recent backups (default: 7)"
+        exit 0
+    fi
+done
+
+require_root "$@"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VM_NAME=""
-BACKUP_DIR="${HOME}/backup/vms"
+BACKUP_DIR="${SCRIPT_DIR}/../backups"
 DATE=$(date +%Y%m%d-%H%M%S)
 KEEP_COUNT=7
+SNAP_NAME=""
+SNAP_FILE=""
+CLEANUP_NEEDED=false
 
 usage() {
     echo "AI-OS VM Backup Script"
@@ -16,7 +36,7 @@ usage() {
     echo ""
     echo "Arguments:"
     echo "  vm-name     Name of the VM to backup"
-    echo "  backup-dir  Directory to store backups (default: ~/backup/vms)"
+    echo "  backup-dir  Directory to store backups (default: ./backups/)"
     echo ""
     echo "Options:"
     echo "  -h, --help  Show this help message"
@@ -55,6 +75,36 @@ if [ -z "$VM_NAME" ]; then
     usage
 fi
 
+if ! validate_vm_name "$VM_NAME"; then
+    exit 1
+fi
+
+if ! echo "$KEEP_COUNT" | grep -qE '^[0-9]+$' || [ "$KEEP_COUNT" -lt 1 ]; then
+    echo "Error: --keep must be a positive integer"
+    exit 1
+fi
+
+cleanup() {
+    if [ "$CLEANUP_NEEDED" = true ] && [ -n "$VM_NAME" ]; then
+        echo ""
+        echo "[cleanup] Interrupted — attempting to restore VM state..."
+        if virsh domstate "$VM_NAME" &>/dev/null; then
+            DISK_TARGET=$(virsh domblklist "$VM_NAME" 2>/dev/null | grep -E "vda|hda|sda" | head -1 | awk '{print $1}')
+            if [ -n "$DISK_TARGET" ]; then
+                virsh blockcommit "$VM_NAME" "$DISK_TARGET" --active --pivot 2>/dev/null || true
+            fi
+        fi
+        if [ -n "$SNAP_FILE" ] && [ -f "$SNAP_FILE" ]; then
+            rm -f "$SNAP_FILE"
+        fi
+        if [ -n "$SNAP_NAME" ]; then
+            virsh snapshot-delete "$VM_NAME" --snapshotname "$SNAP_NAME" --metadata 2>/dev/null || true
+        fi
+        echo "[cleanup] Done. VM should be in a consistent state."
+    fi
+}
+trap cleanup EXIT
+
 # Check if VM exists
 if ! virsh dominfo "$VM_NAME" &>/dev/null; then
     echo "Error: VM '$VM_NAME' not found"
@@ -66,11 +116,31 @@ fi
 BACKUP_PATH="$BACKUP_DIR/$VM_NAME"
 mkdir -p "$BACKUP_PATH"
 
+if [ ! -w "$BACKUP_PATH" ]; then
+    echo "Error: Backup directory '$BACKUP_PATH' is not writable"
+    exit 1
+fi
+
 echo "=== AI-OS VM Backup ==="
 echo "VM: $VM_NAME"
 echo "Backup directory: $BACKUP_PATH"
 echo "Keeping last $KEEP_COUNT backups"
 echo ""
+
+# Check disk space
+DISK_PATH=$(virsh domblklist "$VM_NAME" 2>/dev/null | grep -E "vda|hda|sda" | head -1 | awk '{print $2}')
+if [ -n "$DISK_PATH" ] && [ -f "$DISK_PATH" ]; then
+    DISK_SIZE=$(du -sb "$DISK_PATH" 2>/dev/null | cut -f1)
+    AVAIL_SPACE=$(df -B1 --output=avail "$BACKUP_PATH" | tail -1 | tr -d ' ')
+    if [ -n "$DISK_SIZE" ] && [ -n "$AVAIL_SPACE" ]; then
+        NEEDED=$((DISK_SIZE + DISK_SIZE / 10))
+        if [ "$NEEDED" -gt "$AVAIL_SPACE" ]; then
+            echo "Error: Not enough disk space. Need ~$((NEEDED / 1024 / 1024))MB, have $((AVAIL_SPACE / 1024 / 1024))MB"
+            exit 1
+        fi
+        echo "Disk size: $((DISK_SIZE / 1024 / 1024))MB | Available: $((AVAIL_SPACE / 1024 / 1024))MB"
+    fi
+fi
 
 # Check if VM is running
 VM_STATE=$(virsh domstate "$VM_NAME")
@@ -101,10 +171,11 @@ if [ "$VM_STATE" = "running" ]; then
     echo "Target: $DISK_TARGET"
 
     # Create external snapshot
-    SNAP_FILE="/var/lib/libvirt/images/${VM_NAME}-snap-${DATE}.qcow2"
+    SNAP_FILE="$(get_pool_path)/${VM_NAME}-snap-${DATE}.qcow2"
     SNAP_NAME="backup-${DATE}"
 
     echo "Creating external snapshot..."
+    CLEANUP_NEEDED=true
     virsh snapshot-create-as \
         --domain "$VM_NAME" \
         --name "$SNAP_NAME" \
@@ -120,12 +191,13 @@ if [ "$VM_STATE" = "running" ]; then
     if command -v rsync &>/dev/null; then
         rsync -avhW --progress "$DISK_PATH" "$BACKUP_FILE"
     else
-        cp -v "$DISK_PATH" "$BACKUP_FILE"
+        qemu-img convert -O qcow2 -c "$DISK_PATH" "$BACKUP_FILE"
     fi
 
     # Pivot back (merge overlay into original)
     echo "Merging snapshot back..."
     virsh blockcommit "$VM_NAME" "$DISK_TARGET" --active --pivot
+    CLEANUP_NEEDED=false
 
     # Cleanup
     echo "Cleaning up..."
@@ -153,7 +225,7 @@ else
     if command -v rsync &>/dev/null; then
         rsync -avhW --progress "$DISK_PATH" "$BACKUP_FILE"
     else
-        cp -v "$DISK_PATH" "$BACKUP_FILE"
+        qemu-img convert -O qcow2 -c "$DISK_PATH" "$BACKUP_FILE"
     fi
 fi
 
@@ -162,7 +234,7 @@ echo "Backing up VM configuration..."
 virsh dumpxml "$VM_NAME" > "${BACKUP_PATH}/${VM_NAME}-${DATE}.xml"
 
 # Create manifest
-MANIFEST_FILE="${BACKUP_PATH}/manifest-${DATE}.txt"
+MANIFEST_FILE="${BACKUP_PATH}/manifest.txt"
 cat > "$MANIFEST_FILE" << EOF
 === AI-OS VM Backup Manifest ===
 VM Name: $VM_NAME
@@ -179,9 +251,11 @@ Original Disk: $DISK_PATH
 
 ---
 To restore:
-1. virsh define ${VM_NAME}-${DATE}.xml
-2. Copy ${VM_NAME}-${DATE}.qcow2 to disk location
-3. virsh start $VM_NAME
+Use: ./scripts/restore-vm.sh --backup-dir ${BACKUP_PATH} --name $VM_NAME
+
+
+---
+Integrity: $(qemu-img check "$BACKUP_FILE" 2>&1 | tail -1 || echo "check failed")
 EOF
 
 echo ""

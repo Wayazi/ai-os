@@ -1,128 +1,192 @@
 #!/bin/bash
-# QEMU/KVM Setup Script for CachyOS/Arch Linux
+# AI-OS Setup Script for Arch Linux
+# DEPRECATED: Use safe-setup.sh --fix instead. This script will be removed in a future release.
+# SAFE: Only installs/configures what's NOT already present
 # Run with: ./setup-kvm.sh
 
-set -e
+set -euo pipefail
 
-echo "=== QEMU/KVM Setup Script ==="
+if [ "$(id -u)" -ne 0 ]; then
+    echo "This script requires root. Re-running with sudo..."
+    exec sudo "$0" "$@"
+fi
 
+if [ "${1:-}" != "--force" ]; then
+    echo "WARNING: This script is DEPRECATED. Use safe-setup.sh --fix instead."
+    echo "To run anyway: $0 --force"
+    exit 1
+fi
+
+echo "========================================"
+echo "  AI-OS Setup Script (DEPRECATED)"
+echo "  (Safe mode - skips existing setup)"
+echo "========================================"
 echo ""
-echo "Checking hardware virtualization..."
+
+# ========================================
+# CHECK 1: Hardware virtualization
+# ========================================
+echo "[1/8] Checking hardware virtualization..."
 if grep -E "vmx|svm" /proc/cpuinfo > /dev/null; then
-    echo "  Virtualization supported"
+    echo "  ✓ Virtualization supported"
 else
-    echo "  No hardware virtualization found!"
+    echo "  ✗ No hardware virtualization found!"
+    echo "    Enable VT-x/AMD-V in BIOS"
     exit 1
 fi
 
 if [ -e /dev/kvm ]; then
-    echo "  /dev/kvm exists"
+    echo "  ✓ /dev/kvm exists"
 else
-    echo "  /dev/kvm not found!"
+    echo "  ✗ /dev/kvm not found!"
     exit 1
 fi
 
+# ========================================
+# CHECK 2: User groups
+# ========================================
 echo ""
-echo "Installing packages..."
-sudo pacman -S --needed qemu-full libvirt virt-manager virt-install virt-viewer edk2-ovmf swtpm guestfs-tools libosinfo
-
-echo ""
-echo "Enabling libvirtd service..."
-sudo systemctl enable --now libvirtd
-
-echo ""
-echo "Enabling libvirt-guests service (auto-shutdown VMs on host shutdown)..."
-sudo systemctl enable libvirt-guests
-
-echo ""
-echo "Adding user to kvm and libvirt groups..."
-sudo usermod -aG kvm,libvirt "$USER"
-echo "Note: You may need to log out and back in for group changes to take effect."
-
-echo ""
-echo "Fixing KVM group permission in qemu.conf..."
-if grep -q '^group = ' /etc/libvirt/qemu.conf; then
-    sudo sed -i 's/^group = .*/group = "kvm"/' /etc/libvirt/qemu.conf
+echo "[2/8] Checking user groups..."
+if groups | grep -q '\bkvm\b' && groups | grep -q '\blibvirt\b'; then
+    echo "  ✓ Already in kvm and libvirt groups"
 else
-    echo 'group = "kvm"' | sudo tee -a /etc/libvirt/qemu.conf
+    echo "  Adding user to kvm and libvirt groups..."
+    sudo usermod -aG kvm,libvirt "$USER"
+    echo "  ✓ Groups added (log out and back in to apply)"
 fi
 
+# ========================================
+# CHECK 3: Packages
+# ========================================
 echo ""
-echo "Configuring firewall backend..."
-if ! grep -q 'firewall_backend' /etc/libvirt/network.conf; then
-    echo 'firewall_backend = "iptables"' | sudo tee -a /etc/libvirt/network.conf
+echo "[3/8] Checking packages..."
+PACKAGES="qemu-base libvirt virt-manager virt-install virt-viewer edk2-ovmf swtpm guestfs-tools libosinfo"
+MISSING_PKGS=""
+
+for pkg in $PACKAGES; do
+    if ! pacman -Qi "$pkg" &>/dev/null; then
+        MISSING_PKGS="$MISSING_PKGS $pkg"
+    fi
+done
+
+if [ -z "$MISSING_PKGS" ]; then
+    echo "  ✓ All packages already installed"
 else
-    echo "  Already configured"
+    echo "  Missing packages:$MISSING_PKGS"
+    read -p "  Install now? [y/N] " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        sudo pacman -S --needed $PACKAGES
+        echo "  ✓ Packages installed"
+    fi
 fi
 
+# ========================================
+# CHECK 4: libvirtd service
+# ========================================
 echo ""
-echo "Setting default libvirt URI..."
-SHELL_RC="$HOME/.bashrc"
-if [ -n "$ZSH_VERSION" ]; then
-    SHELL_RC="$HOME/.zshrc"
-fi
-if ! grep -q 'LIBVIRT_DEFAULT_URI' "$SHELL_RC" 2>/dev/null; then
-    echo "" >> "$SHELL_RC"
-    echo "export LIBVIRT_DEFAULT_URI='qemu:///system'" >> "$SHELL_RC"
-    echo "  Added to $SHELL_RC"
+echo "[4/8] Checking libvirtd service..."
+if systemctl is-active libvirtd &>/dev/null; then
+    echo "  ✓ libvirtd already running"
 else
-    echo "  Already configured"
+    echo "  Enabling libvirtd..."
+    sudo systemctl enable --now libvirtd
+    echo "  ✓ libvirtd started"
 fi
 
+# ========================================
+# CHECK 5: libvirt-guests service
+# ========================================
 echo ""
-echo "Configuring polkit rules for password-less access..."
-POLKIT_FILE="/etc/polkit-1/rules.d/50-libvirt.rules"
-if [ ! -f "$POLKIT_FILE" ]; then
-    sudo tee "$POLKIT_FILE" > /dev/null << 'POLKIT'
-polkit.addRule(function(action, subject) {
-    if (action.id == "org.libvirt.unix.manage" &&
-        subject.isInGroup("libvirt")) {
-            return polkit.Result.YES;
-    }
-});
-POLKIT
-    echo "  Created $POLKIT_FILE"
+echo "[5/8] Checking libvirt-guests service..."
+if systemctl is-enabled libvirt-guests &>/dev/null; then
+    echo "  ✓ libvirt-guests already enabled"
 else
-    echo "  Already exists"
+    echo "  Enabling libvirt-guests (auto-shutdown VMs on host shutdown)..."
+    sudo systemctl enable libvirt-guests
+    echo "  ✓ libvirt-guests enabled"
 fi
 
+# ========================================
+# CHECK 6: qemu.conf group setting
+# ========================================
 echo ""
-echo "Configuring storage pool..."
-if ! virsh pool-info default &>/dev/null; then
+echo "[6/8] Checking qemu.conf..."
+QEMU_CONF="/etc/libvirt/qemu.conf"
+if [ -f "$QEMU_CONF" ] && grep -q '^group = "kvm"' "$QEMU_CONF"; then
+    echo "  ✓ group = \"kvm\" already set"
+else
+    echo "  Setting group = \"kvm\" in qemu.conf..."
+    if [ -f "$QEMU_CONF" ] && grep -q '^group = ' "$QEMU_CONF"; then
+        sudo sed -i 's/^group = .*/group = "kvm"/' "$QEMU_CONF"
+    else
+        echo 'group = "kvm"' | sudo tee -a "$QEMU_CONF" >/dev/null
+    fi
+    echo "  ✓ Fixed (restart libvirtd to apply)"
+fi
+
+# ========================================
+# CHECK 7: Storage pool
+# ========================================
+echo ""
+echo "[7/8] Checking storage pool..."
+if virsh pool-info default &>/dev/null; then
+    echo "  ✓ Storage pool 'default' already exists"
+else
+    echo "  Creating storage pool..."
     sudo mkdir -p /var/lib/libvirt/images
     sudo chown -R "$USER:libvirt" /var/lib/libvirt/images
     sudo chmod 775 /var/lib/libvirt/images
     sudo virsh pool-define-as --name default --type dir --target /var/lib/libvirt/images
     sudo virsh pool-start default
     sudo virsh pool-autostart default
-    echo "  Default pool created"
+    echo "  ✓ Storage pool created"
+fi
+
+# ========================================
+# CHECK 8: firewall_backend
+# ========================================
+echo ""
+echo "[8/8] Checking firewall_backend..."
+NETWORK_CONF="/etc/libvirt/network.conf"
+if grep -q '^firewall_backend = "iptables"' "$NETWORK_CONF" 2>/dev/null; then
+    echo "  ✓ firewall_backend = \"iptables\" already set"
 else
-    echo "  Default pool already exists"
+    echo "  Setting firewall_backend = \"iptables\"..."
+    sudo sed -i 's/^firewall_backend = "nftables"/# firewall_backend = "nftables"/' "$NETWORK_CONF" 2>/dev/null || true
+    echo 'firewall_backend = "iptables"' | sudo tee -a "$NETWORK_CONF" >/dev/null
+    echo "  ✓ Fixed (restart libvirtd to apply)"
+fi
+
+# ========================================
+# VERIFY
+# ========================================
+echo ""
+echo "========================================"
+echo "  Verification"
+echo "========================================"
+echo ""
+
+if virsh version &>/dev/null; then
+    echo "  ✓ libvirt connection working"
+    virsh version
+else
+    echo "  ✗ libvirt connection failed"
+    echo "    Run: newgrp kvm"
 fi
 
 echo ""
-echo "Verifying installation..."
-if virsh version > /dev/null 2>&1; then
-    echo "  libvirt connection working"
-else
-    echo "  libvirt connection failed"
-    echo "  Try: newgrp kvm"
-fi
+virt-host-validate qemu 2>/dev/null || true
 
 echo ""
-echo "Running host validation..."
-virt-host-validate qemu || true
-
+echo "========================================"
+echo "  Setup Complete"
+echo "========================================"
 echo ""
-echo "=== Setup Complete ==="
+echo "IMPORTANT:"
+echo "  - Do NOT run 'virsh net-start default' (conflicts with Pi-hole)"
+echo "  - Use SLIRP networking: --network user"
+echo "  - Install Tailscale in VMs for remote access"
 echo ""
-echo "Important next steps:"
-echo "  1. LOG OUT AND LOG BACK IN (or run 'newgrp kvm')"
-echo "  2. Do NOT enable libvirt default network (conflicts with Pi-hole on port 53)"
-echo "  3. Create VMs: ./scripts/create-vm.sh --name myvm --type dev"
-echo "  4. Install Tailscale inside VMs for secure access"
-echo ""
-echo "Note: IOMMU is not yet enabled. For GPU passthrough, add:"
-echo "  intel_iommu=on iommu=pt"
-echo "to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then:"
-echo "  sudo grub-mkconfig -o /boot/grub/grub.cfg && sudo reboot"
+echo "Create VMs with:"
+echo "  ./scripts/create-vm.sh --name myvm --type dev"

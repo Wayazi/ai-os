@@ -14,3 +14,18 @@
 credentials*
 *.key
 *.pem
+backups/
+*.pihole_secret
+
+# Personal docs (never committed)
+docs-private/
+CLAUDE.local.md
+*.local.md
+
+# AI agent auto-memory (machine-specific)
+.claude/memory/
+
+# Node.js/bun (not needed for this project)
+node_modules/
+package.json
+bun.lock
